@@ -33,6 +33,15 @@ function documento(v, tipo) {
 }
 const escLike = (s) => s.replace(/[%_\\]/g, '\\$&');
 
+// Ordem que o MCP pede (ordem=hoje), para o corte nunca esconder o que vence hoje: hoje; vencidos na última semana;
+// próximos; vencidos antigos; sem data. Dentro de cada grupo, o mais perto de hoje primeiro.
+const ordemPorHoje = (t, iHoje) => `CASE WHEN ${t}.vencimento = $${iHoje}::date THEN 0
+    WHEN ${t}.vencimento BETWEEN $${iHoje}::date - 7 AND $${iHoje}::date THEN 1
+    WHEN ${t}.vencimento > $${iHoje}::date THEN 2 WHEN ${t}.vencimento IS NOT NULL THEN 3 ELSE 4 END,
+  abs(${t}.vencimento - $${iHoje}::date), ${t}.id`;
+const lerOrdem = (params) => opcao(params.get('ordem'), ['hoje'], { campo: 'ordem' });
+const lerPular = (params) => inteiro(params.get('pular'), { campo: 'pular', min: 0 }) ?? 0;
+
 // ---------- leitura de corpo de cada entidade ----------
 async function corpoCliente(c, u, parcial = false) {
   const tipo = opcao(c.tipo_pessoa, ['PF', 'PJ'], { campo: 'tipo de pessoa', padrao: parcial ? undefined : 'PF' });
@@ -198,6 +207,7 @@ export async function rotasEscritorio(req, caminho, corpo, u, params) {
       f.push(`(z.cliente_id = $${vals.length} OR EXISTS (SELECT 1 FROM processo_clientes pc WHERE pc.processo_id = z.processo_id AND pc.cliente_id = $${vals.length}))`);
     }
     if (params.get('responsavel') === 'eu') { vals.push(u.id); f.push(`z.responsavel_id = $${vals.length}`); }
+    if (params.get('responsavel') === 'eu_ou_sem') { vals.push(u.id); f.push(`(z.responsavel_id = $${vals.length} OR z.responsavel_id IS NULL)`); }
     const ate = data(params.get('ate'), { campo: 'até' });
     if (ate) { vals.push(ate); f.push(`z.vencimento <= $${vals.length}`); }
     // o corte (LIMIT) vem depois de priorizar: abertos, e entre eles os da última semana em diante. Antes, ordenado só
@@ -208,7 +218,8 @@ export async function rotasEscritorio(req, caminho, corpo, u, params) {
       FROM prazos z LEFT JOIN processos p ON p.id = z.processo_id LEFT JOIN clientes c ON c.id = z.cliente_id
       LEFT JOIN usuarios r ON r.id = z.responsavel_id
       ${f.length ? `WHERE ${f.join(' AND ')}` : ''}
-      ORDER BY z.situacao = 'aberto' DESC, z.vencimento >= $${iHoje}::date - 7 DESC, z.vencimento LIMIT 500`, vals) }];
+      ORDER BY z.situacao = 'aberto' DESC, ${lerOrdem(params) ? ordemPorHoje('z', iHoje) : `z.vencimento >= $${iHoje}::date - 7 DESC, z.vencimento`}
+      LIMIT 500 OFFSET ${lerPular(params)}`, vals) }];
   }
 
   if (caminho === '/api/prazos' && m === 'POST') {
@@ -276,10 +287,16 @@ export async function rotasEscritorio(req, caminho, corpo, u, params) {
     const f = [];
     if (situacao !== 'todas') { vals.push(situacao); f.push(`t.situacao = $${vals.length}`); }
     if (params.get('responsavel') === 'eu' || !ehJuridico(u)) { vals.push(u.id); f.push(`(t.responsavel_id = $${vals.length} OR t.responsavel_id IS NULL)`); }
-    return [200, { tarefas: await linhas(`SELECT t.*, r.nome AS responsavel_nome, c.nome AS cliente_nome, p.numero_cnj
+    const ate = data(params.get('ate'), { campo: 'até' });
+    // quem corta por data fica sabendo quantas tarefas sem data o corte tirou
+    const semData = ate ? (await linha(`SELECT count(*)::int AS n FROM tarefas t WHERE ${[...f, 't.vencimento IS NULL'].join(' AND ')}`, vals)).n : undefined;
+    if (ate) { vals.push(ate); f.push(`t.vencimento <= $${vals.length}`); }
+    let ordem = 't.vencimento NULLS LAST, t.criado_em';
+    if (lerOrdem(params)) { vals.push(hoje(new Date(), (await lerAjustes()).fuso)); ordem = ordemPorHoje('t', vals.length); }
+    return [200, { sem_data: semData, tarefas: await linhas(`SELECT t.*, r.nome AS responsavel_nome, c.nome AS cliente_nome, p.numero_cnj
       FROM tarefas t LEFT JOIN usuarios r ON r.id = t.responsavel_id LEFT JOIN clientes c ON c.id = t.cliente_id
       LEFT JOIN processos p ON p.id = t.processo_id ${f.length ? `WHERE ${f.join(' AND ')}` : ''}
-      ORDER BY t.vencimento NULLS LAST, t.criado_em LIMIT 500`, vals) }];
+      ORDER BY ${ordem} LIMIT 500 OFFSET ${lerPular(params)}`, vals) }];
   }
   async function corpoTarefa(c, parcial) {
     const out = {};

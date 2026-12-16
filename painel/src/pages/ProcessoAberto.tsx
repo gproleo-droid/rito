@@ -27,6 +27,7 @@ import {
 import { cargoPode, ErroApi, prazosApi, processosApi, type Cliente, type ProcessoResumo, type SessaoRito } from '../lib/api';
 import { analiseApi, type AnaliseProcesso, type EventoProcesso } from '../lib/api-analise';
 import { casosApi, type Caso } from '../lib/api-faturamento';
+import { useMcpLigado } from '../lib/api-mcp';
 import { CerebroProcesso } from '../components/CerebroProcesso';
 import { PerguntarAutos } from '../components/PerguntarAutos';
 import { Peticionar } from '../components/Peticionar';
@@ -77,6 +78,7 @@ export function ProcessoAberto({ id, sessao, clientes, onVoltar, onArquivado, on
   const [limite, setLimite] = useState(POR_PAGINA);
   const [aba, setAba] = useState<'capa' | 'clientes' | 'equipe'>('capa');
   const [modalEditar, setModalEditar] = useState(false);
+  const comIa = useMcpLigado();
   const [ocupado, setOcupado] = useState<string | null>(null);
   const antes = useRef<{ andamentos: number; publicacoes: number } | null>(null);
   const juridico = sessao.permissoes.juridico;
@@ -216,6 +218,7 @@ export function ProcessoAberto({ id, sessao, clientes, onVoltar, onArquivado, on
           <Pilula semPonto>{p.tribunal ? p.tribunal.toUpperCase() : 'Sem DataJud'}</Pilula>
           {p.grau && <Pilula semPonto tom="suave">{p.grau}</Pilula>}
           <Pilula tom={faseEncerrada ? 'suave' : 'ok'}>{s.fase.rotulo}</Pilula>
+          {comIa && <Pilula semPonto>Código para a IA: processo {id}</Pilula>}
           <span className="truncate max-w-[520px]">{[p.classe, p.orgao_julgador].filter(Boolean).join(' · ')}</span>
         </>}
         titulo={<span className="tabular-nums">{p.numero_cnj}</span>}

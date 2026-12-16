@@ -38,3 +38,5 @@ Tudo que o Rito incorpora de outros projetos e APIs. Adicione uma linha ao pluga
 | Jurídico Open | https://github.com/criptogus/juridico-open | MIT | índice de legislação com fonte verificável e formato da busca por artigo (`api/src/legislacao.js`, `npm run legislacao`) |
 | Leis (acervo de legislação brasileira) | https://github.com/ctresb/leis | MIT (sem garantia de vigência; conversão e OCR podem ter erro) | textos da Constituição, leis federais e jurisprudência indexados pelo Jurídico Open |
 | Plus Jakarta Sans (fonte) | https://github.com/tokotype/PlusJakartaSans | SIL OFL 1.1 | texto do painel (`painel/public/fontes/plus-jakarta-sans*.woff2`) |
+| ai-memory | https://github.com/akitaonrails/ai-memory | MIT | inspiração para o MCP do Rito (instruções curtas no servidor e skill que acompanha); nenhum código copiado |
+| Model Context Protocol (especificação) | https://modelcontextprotocol.io | Apache-2.0 (em transição da MIT) | protocolo do acesso por IA (`api/src/mcp-protocolo.js`, implementação própria) |

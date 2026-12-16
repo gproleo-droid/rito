@@ -4,10 +4,11 @@ import { ConfigWhatsApp, type AbaWhatsApp } from './WhatsApp';
 import { ConfigPje } from './ConfigPje';
 import { ConfigIntimacoes } from './Intimacoes';
 import { ConfigMeta } from '../components/ConfigMeta';
+import { ConfigMcp } from './ConfigMcp';
 import { Pagina, Topo } from '../ui/kit';
 import { FaturamentoConfig } from '../components/FaturamentoConfig';
 import { podeGerirCobranca } from '../lib/api-faturamento';
-import { Camera, ChevronDown, ExternalLink, Gavel, Globe, ImagePlus, Wallet } from 'lucide-react';
+import { Bot, Camera, ChevronDown, ExternalLink, Gavel, Globe, ImagePlus, Wallet } from 'lucide-react';
 import {
   AlertTriangle,
   Check,
@@ -49,10 +50,10 @@ import {
 
 // ---------------------------------------------------------------- utilidades e peças visuais
 
-type Aba = 'conta' | 'radar' | 'whatsapp' | 'meta' | 'site' | 'pje' | 'tokens' | 'webhooks' | 'integracoes' | 'cobranca' | 'djen';
+type Aba = 'conta' | 'mcp' | 'radar' | 'whatsapp' | 'meta' | 'site' | 'pje' | 'tokens' | 'webhooks' | 'integracoes' | 'cobranca' | 'djen';
 const CURTO: Record<Aba, string> = {
   conta: 'Minha conta', cobranca: 'Cobrança', radar: 'Radar', djen: 'Intimações', pje: 'Tribunais',
-  whatsapp: 'WhatsApp', meta: 'Instagram', site: 'Site', tokens: 'Tokens', webhooks: 'Webhooks', integracoes: 'Integrações',
+  whatsapp: 'WhatsApp', meta: 'Instagram', site: 'Site', mcp: 'IA (MCP)', tokens: 'Tokens', webhooks: 'Webhooks', integracoes: 'Integrações',
 };
 
 const CLASSE_INPUT = 'w-full rounded-2xl border border-black/10 bg-[#faf9f7] px-3.5 py-2.5 text-sm';
@@ -251,6 +252,7 @@ export function PaginaConfiguracoes({
       ...(ehDono ? [{ id: 'site' as Aba, rotulo: 'Site do escritório', icone: <Globe className="w-4 h-4" />, ajuda: 'Textos, fotos e contatos da página do escritório.' }] : []),
     ] },
     { titulo: 'Integrações', itens: [
+      { id: 'mcp' as Aba, rotulo: 'Claude e outras IAs (MCP)', icone: <Bot className="w-4 h-4" />, ajuda: 'Conversar com a IA sobre a sua agenda, tarefas e prazos.' },
       { id: 'tokens' as Aba, rotulo: 'Tokens de API', icone: <KeyRound className="w-4 h-4" />, ajuda: 'Chaves para outros sistemas lerem e escreverem no Rito.' },
       ...(ehDono ? [
         { id: 'webhooks' as Aba, rotulo: 'Webhooks', icone: <IconeWebhook className="w-4 h-4" />, ajuda: 'Avisos automáticos para outros sistemas quando algo acontece.' },
@@ -303,6 +305,7 @@ export function PaginaConfiguracoes({
             {aba === 'djen' && sessao.permissoes.juridico && <ConfigIntimacoes sessao={sessao} />}
             {aba === 'whatsapp' && <ConfigWhatsApp sessao={sessao} abaInicial={destinoWhatsapp?.wa ?? 'conexao'} />}
             {aba === 'site' && <AbaSite />}
+            {aba === 'mcp' && <ConfigMcp sessao={sessao} />}
             {aba === 'tokens' && <AbaTokens />}
             {aba === 'webhooks' && ehDono && <AbaWebhooks />}
             {aba === 'integracoes' && ehDono && <AbaIntegracoes />}

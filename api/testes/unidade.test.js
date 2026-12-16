@@ -10,7 +10,7 @@ import { calcularVencimento, feriadosNacionais, motivoNaoUtil } from '../src/dat
 import { classificar, sugerirPrazo, impressao } from '../src/movimentos.js';
 import { ordenarRadar, classificarItem } from '../src/urgencia.js';
 import { normalizar } from '../src/datajud.js';
-import { fusoDaUF, fusoValido, ufValida, UFS, FUSO_PADRAO } from '../src/fusos.js';
+import { fusoDaUF, fusoValido, instanteNoFuso, ufValida, UFS, FUSO_PADRAO } from '../src/fusos.js';
 import { hoje } from '../src/datas.js';
 
 test('número CNJ: confere o dígito verificador e acha o tribunal', () => {
@@ -259,4 +259,13 @@ test('jurimetria: concentração devolve topo anônimo e a parcela do topo, sem 
   assert.ok(!JSON.stringify(c).toLowerCase().includes('cliente'), 'não traz identificação');
   const vazio = concentracaoTop([]);
   assert.deepEqual([vazio.entidades, vazio.total, vazio.top.length, vazio.parcela_top], [0, 0, 0, 0]);
+});
+
+test('fuso: data e hora do escritório viram o instante certo', () => {
+  assert.equal(instanteNoFuso('2026-12-17', '15:00', 'America/Rio_Branco'), '2026-12-17T20:00:00.000Z');
+  assert.equal(instanteNoFuso('2026-12-17', '15:00', 'America/Sao_Paulo'), '2026-12-17T18:00:00.000Z');
+  assert.equal(instanteNoFuso('2018-11-04', '15:00', 'America/Sao_Paulo'), '2018-11-04T17:00:00.000Z', 'primeiro dia do horário de verão');
+  for (const [d, h] of [['2026-12-17', '25:00'], ['2026-12-17', '9:00'], ['2026-02-30', '10:00'], ['17/12/2026', '10:00'], [undefined, '10:00']]) {
+    assert.throws(() => instanteNoFuso(d, h, 'America/Sao_Paulo'), (e) => e.status === 400, `${d} ${h}`);
+  }
 });

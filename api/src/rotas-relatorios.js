@@ -2,10 +2,11 @@
 // Só lê o que as rotas existentes já mostram, dentro da RLS do escritório (comConta) e com as mesmas
 // exigências de papel: financeiro = quem fatura; jurídico (processos, prazos, peças, documentos) = papel jurídico.
 import { linha, linhas } from './db.js';
-import { data, falha, inteiro, texto } from './http.js';
+import { data, falha, inteiro, opcao, texto } from './http.js';
 import { ehJuridico } from './auth.js';
 import { exigirFaturar } from './rotas-cobranca.js';
 import { hoje } from './datas.js';
+import { nomeSemContato, normalizarNome } from './mcp-mascara.js';
 
 const escLike = (s) => s.replace(/[%_\\]/g, '\\$&');
 const n = (v) => Number(v || 0);
@@ -218,10 +219,37 @@ async function relatorios(u, params) {
   return out;
 }
 
+// Busca do MCP (?por=nome ou ?por=processo): compara só o nome do cliente ou o número inteiro do processo, para não servir
+// de teste de documento, telefone, e-mail ou pedaço de número. A comparação é aqui, e não no SQL, para usar exatamente o
+// nome sem contato que vira rótulo. A ordem também sai dele.
+async function buscaRestrita(u, por, q, limite) {
+  const grupos = [];
+  let processos = [];
+  if (por === 'nome') {
+    const termo = normalizarNome(q).toLowerCase();
+    if (termo.length < 2) return { q, grupos };
+    const clientes = (await linhas('SELECT id, nome, ativo FROM clientes'))
+      .map((c) => ({ ...c, comparado: nomeSemContato(c.nome).toLowerCase() })).filter((c) => c.comparado.includes(termo))
+      .sort((a, b) => b.ativo - a.ativo || a.comparado.localeCompare(b.comparado, 'pt-BR') || a.id - b.id);
+    if (clientes.length) grupos.push({ tipo: 'clientes', itens: clientes.slice(0, limite).map((c) => ({ id: c.id, titulo: c.nome })) });
+    if (clientes.length && ehJuridico(u)) {
+      processos = await linhas(`SELECT p.id, p.numero_cnj FROM processos p
+        WHERE EXISTS (SELECT 1 FROM processo_clientes pc WHERE pc.processo_id = p.id AND pc.cliente_id = ANY($1::int[]))
+        ORDER BY p.id DESC LIMIT $2`, [clientes.map((c) => c.id), limite]);
+    }
+  } else if (ehJuridico(u)) {
+    processos = await linhas('SELECT id, numero_cnj FROM processos WHERE numero_limpo = $1 ORDER BY id DESC LIMIT $2', [q.replace(/\D/g, ''), limite]);
+  }
+  if (processos.length) grupos.push({ tipo: 'processos', itens: processos.map((p) => ({ id: p.id, titulo: p.numero_cnj })) });
+  return { q, grupos };
+}
+
 async function buscaGlobal(u, params) {
   const q = texto(params.get('q'), { campo: 'busca', max: 100 }) || '';
   const limite = inteiro(params.get('limite'), { campo: 'limite', min: 1, max: 20 }) || 6;
   if (q.trim().length < 2) return { q, grupos: [] };
+  const por = opcao(params.get('por'), ['nome', 'processo'], { campo: 'por' });
+  if (por) return buscaRestrita(u, por, q, limite);
   const like = `%${escLike(q.trim())}%`;
   const dig = q.replace(/\D/g, '');
   const likeDig = dig.length >= 3 ? `%${dig}%` : null;

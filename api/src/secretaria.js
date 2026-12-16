@@ -185,6 +185,19 @@ export async function enfileirarLembretes({ agora = new Date() } = {}) {
   return n;
 }
 
+/**
+ * Quando sairia o lembrete de um compromisso, sem pôr nada na fila: 'agora' (já está na antecedência), 'depois' ou null
+ * (não sai). As mesmas condições de enfileirarLembretes: mudou lá, muda aqui. Dentro da conta.
+ */
+export async function quandoSaiLembrete({ clienteId, tipo, inicio }, agora = new Date()) {
+  const cfg = await lerConfig();
+  const regra = TIPO_LEMBRETE(tipo) === 'instrucoes' ? cfg.instrucoes_audiencia : cfg.confirmar_atendimento;
+  const cl = await linha('SELECT telefone, ativo, whatsapp_autorizado FROM clientes WHERE id = $1', [clienteId]);
+  const falta = new Date(inicio) - agora;
+  if (!regra.ativo || falta <= 0 || !cl?.ativo || !cl.whatsapp_autorizado || !jidDoTelefone(cl.telefone)) return null;
+  return falta <= regra.horas * 3600000 ? 'agora' : 'depois';
+}
+
 async function enfileirar(c, cfg) {
   const jid = jidDoTelefone(c.telefone);
   if (!jid) return null;

@@ -111,6 +111,7 @@ export async function cargoDoUsuario(u) {
 // resto). Rota que não casa com nenhuma regra: recusada para quem tem cargo.
 const REGRAS = [
   [/^\/api\/(eu|termos)(\/|$)/, null],
+  [/^\/api\/mcp(\/|$)/, null], // cada pessoa conecta a própria IA; ligar é só do dono (rotas-mcp.js)
   [/^\/api\/busca$/, null], // a resposta é filtrada por módulo (filtrarResposta)
   [/^\/api\/notificacoes(\/lidas)?$/, null], // são os itens do Radar já recortados pelo cargo (filtrarRadar)
   [/^\/api\/site(\/|$)/, 'configuracoes'], // site do escritório (a escrita é só do responsável)

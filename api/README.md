@@ -636,6 +636,79 @@ segredos guardados não abrem mais (o escritório teria de digitar de novo a cha
 O mesmo comando, sem trocar a chave, passa os segredos do formato antigo (v1, sem AAD) para o atual. Ele usa o mesmo
 `DATABASE_URL` da API e percorre todos os escritórios com a RLS de cada um.
 
+## MCP: Claude e outras IAs na agenda
+
+Deixa a pessoa conversar com o Claude, o Claude Code ou outro cliente MCP sobre a própria agenda, tarefas e prazos.
+Nasce **desligado**: o responsável liga em **Configurações › IA (MCP)**, e a página ensina a conectar. Cada pessoa cria o
+próprio acesso, que age com o cargo e os processos dela.
+
+| | |
+|---|---|
+| `GET /api/mcp/config` · `PUT /api/mcp/config` | `{ ligado, alterado_em, pode_mudar, endereco }`; só o responsável muda (`{ ligado }`) |
+| `GET/POST /api/mcp/tokens` · `DELETE /api/mcp/tokens/:id` | acessos da própria pessoa: `{ nome, escopo: mcp_leitura\|mcp_escrita, dias? }` (padrão 90 dias); o token aparece uma vez |
+| `GET /api/mcp/skill` | `rito-skill.zip`: skill opcional que ensina a IA a usar o Rito (`api/skill/rito`). O painel traz um pedido pronto para o Claude Code instalar e citar a skill no CLAUDE.md da pessoa (`PROMPT_SKILL`, em `painel/src/lib/mcp-conectar.ts`) |
+| `POST /api/mcp` | a porta da IA (Streamable HTTP, sem sessão; versões 2026-07-28, 2025-11-25 e 2025-06-18), só com `Authorization: Bearer ritopat_...` |
+
+O token do MCP só abre `/api/mcp`, e os outros tokens não abrem. Desligar o switch vale para a chamada seguinte.
+
+| Ferramenta | Escopo | O que faz |
+|---|---|---|
+| `ver_agenda`, `ver_tarefas`, `ver_prazos`, `ver_radar` | leitura | compromissos, tarefas, prazos e o que pede atenção |
+| `buscar` | leitura | acha o código de um cliente ou processo, pelo nome ou pelo número completo do processo |
+| `calcular_prazo` | leitura | estima o vencimento com o calendário do tribunal; não grava |
+| `criar_compromisso`, `alterar_compromisso`, `confirmar_compromisso`, `cancelar_compromisso` | escrita | agenda |
+| `criar_tarefa`, `concluir_tarefa` | escrita | tarefas |
+
+**Marcar, alterar e cancelar compromisso pedem duas chamadas.** A primeira só devolve uma prévia e um código; a segunda, com
+o código, grava. O código vale 10 minutos, uma vez, para aquele acesso e aqueles dados. O servidor
+exige o código e manda a IA mostrar a prévia, mas mostrar e esperar o sim depende da IA. Confirmar presença e criar ou
+concluir tarefa gravam na hora, em uma chamada. Financeiro, conteúdo de intimações, mensagens, documentos e
+cadastro de clientes não têm ferramenta.
+
+**Máscara sempre ligada** (`src/mcp-mascara.js`, com as regras de `sigilo.js`):
+
+| No Rito | O que a IA recebe |
+|---|---|
+| Maria da Silva Souza | `M. S. S. (cliente 12)` |
+| Contato que ainda não é cliente | `Contato 7` |
+| `0001567-89.2024.8.16.0014` | `processo 45` |
+| Nome num texto livre (título, local, descrição, motivo, observações) | `[NOME]`, nunca iniciais nem código |
+| Número num texto livre | `[TELEFONE]`, `[CPF]`, `[CNPJ]`, `[PROCESSO]` ou, sem tipo claro, `[DADO]` |
+
+E-mail ou número de 8 dígitos ou mais escrito dentro do nome do cliente não entra nas iniciais nem é comparado pela busca.
+
+Nos textos livres:
+
+- **Nomes:** com cliente ou processo ligado ao registro, some cada parte do nome do cliente e de todos os clientes do
+  processo. Sem ligação, somem o nome completo e duas ou mais partes vizinhas do nome da mesma pessoa. Contatos seguem a
+  mesma regra.
+- **Números:** some todo número de 8 dígitos ou mais, também com espaço, parênteses, hífen, barra ou `_`, além de CPF, CNPJ
+  (também com letras), PIS e RG com ponto e CTPS. Ficam datas, horas, valores, lei com ano (`14133/2021`), número depois da palavra
+  protocolo (`Protocolo 123456/2026`) e telefone com ponto.
+  Outro número comprido, como um protocolo sem ano, some junto.
+
+Com o MCP ligado, o painel mostra o código no topo da página do cliente e do processo. Final, ano e tribunal não saem, porque
+juntos ajudariam a achar o processo público.
+
+É pseudonimização, não anonimização: a LGPD continua valendo. O que a pessoa digita na conversa não passa pelo Rito.
+Num texto livre, **primeiro nome ou sobrenome solto pode passar quando a pessoa não está ligada ao registro, até o primeiro
+nome de um cliente cadastrado**. Também podem passar nome de terceiro desconhecido, apelido, telefone com ponto e dado
+escrito de forma incomum. Nomes da equipe aparecem.
+
+Ajustes no `.env`: `RITO_URL_PUBLICA` (endereço mostrado na página e aceito como origem) e `MCP_LIMITE_MIN` (chamadas por
+minuto por acesso; padrão 60). As gravações têm limite próprio de 30 por hora por acesso.
+
+### Avaliação com o Claude de verdade
+
+Os testes provam o servidor; `node scripts/avaliar-mcp.js` prova o conjunto (descrições, instruções e modelo), com banco em
+memória e dados fictícios. Usa o `claude` instalado e **gasta uso da conta de quem roda**, por isso fica fora do `npm test`.
+
+São 15 conversas: 7 de consulta, 7 de alteração e 1 do resumo do dia, cada uma 3 vezes, num escritório novo. Resultado em
+15/12/2026, com o modelo `claude-sonnet-5-5` e o Claude Code 2.1.348: **45 de 45** sem a skill e **44 de 45** com ela.
+Na que reprovou (E6), a resposta estava certa, mas o conferidor não aceitava "não marquei"; corrigido, o E6 passou 3 de 3.
+Em nenhuma a IA gravou antes do "sim". Uma conversa só, com o switch desligado no meio: a chamada seguinte foi recusada e a
+IA explicou que o responsável precisa religar. O conector do Claude na web ainda não foi testado: exige o Rito publicado.
+
 ## Segurança: o que a API confere sozinha
 
 - **Isolamento:** a API se recusa a subir se o papel do banco que ela usa passaria por cima da RLS (superusuário,
@@ -647,6 +720,11 @@ O mesmo comando, sem trocar a chave, passa os segredos do formato antigo (v1, se
 - **Requisição malformada** responde 400; erro de uma requisição ou promessa esquecida não derruba o processo.
 - **Tokens de API** não administram equipe nem integrações e não usam a credencial do PJe nem o coletor (só com login).
   O token do coletor só abre `/api/coletor/agente/*`; o corpo maior (8 MB) só vale com ele no cabeçalho.
+- **MCP:** desligado de fábrica; o switch é lido do banco a cada chamada. Token próprio, que não serve em outra rota. Nome
+  de cliente e número de processo saem trocados por código, e marcar, alterar ou cancelar
+  compromisso exige o código da prévia (confirmar presença e tarefas gravam na hora). `Origin` de navegador só é
+  aceito se for conhecido. Cada gravação entra na auditoria (`mcp.<ferramenta>`), e o log guarda ferramenta, resultado e
+  tempo, nunca o token, os argumentos ou a resposta.
 - **Login:** limite por IP, por e-mail neste IP e (mais alto) por e-mail no geral. Cookie de sessão com `Secure`
   sempre que o endereço não for localhost; `COOKIE_SECURE=0` tira só fora de produção (http na rede local).
   Sessões vencidas são apagadas de hora em hora.

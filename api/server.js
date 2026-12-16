@@ -22,6 +22,7 @@ import { rotasRadar } from './src/radar.js';
 import { rotasJurimetria } from './src/jurimetria.js';
 import { rotasRelatorios } from './src/rotas-relatorios.js';
 import { rotasAjustes } from './src/ajustes.js';
+import { rotasMcp, tratarMcp } from './src/rotas-mcp.js';
 import { iniciarMonitor, pararMonitor } from './src/monitor.js';
 import { rotasIntimacoes } from './src/rotas-intimacoes.js';
 import { iniciarRotinaDjen } from './src/intimacoes.js';
@@ -76,7 +77,7 @@ function enviarHud(res, arquivo = 'index.html') {
   fs.createReadStream(path.join(PASTA, 'hud', arquivo)).on('error', () => res.destroy()).pipe(res);
 }
 
-const ROTAS_LOGADO = [rotasCargos, rotasNumeros, rotasChat, rotasCronograma, rotasNotificacoes, rotasSite, rotasCerebro, rotasAutos, rotasAcervo, rotasPeticoes, rotasMeta, rotasConta, rotasIntegracoes, rotasRadar, rotasJurimetria, rotasRelatorios, rotasIntimacoes, rotasSecretaria, rotasConexoes, rotasTriagem, rotasAtendimentoWhatsapp, rotasWhatsapp, rotasConsultas, rotasWebhooks, rotasMni, rotasColetor, rotasHonorarios, rotasDocumentos, rotasAuditoria, rotasLgpd, rotasCasos, rotasCobranca, rotasApontamentos, rotasDespesas, rotasCatalogos, rotasFaturas, rotasPecas, rotasLegislacao, rotasEquipes, rotasProcessos, rotasEscritorio, rotasAjustes];
+const ROTAS_LOGADO = [rotasCargos, rotasMcp, rotasNumeros, rotasChat, rotasCronograma, rotasNotificacoes, rotasSite, rotasCerebro, rotasAutos, rotasAcervo, rotasPeticoes, rotasMeta, rotasConta, rotasIntegracoes, rotasRadar, rotasJurimetria, rotasRelatorios, rotasIntimacoes, rotasSecretaria, rotasConexoes, rotasTriagem, rotasAtendimentoWhatsapp, rotasWhatsapp, rotasConsultas, rotasWebhooks, rotasMni, rotasColetor, rotasHonorarios, rotasDocumentos, rotasAuditoria, rotasLgpd, rotasCasos, rotasCobranca, rotasApontamentos, rotasDespesas, rotasCatalogos, rotasFaturas, rotasPecas, rotasLegislacao, rotasEquipes, rotasProcessos, rotasEscritorio, rotasAjustes];
 
 const LIMITE_UPLOAD_JSON = 8 * 1024 * 1024;
 // petição com anexos: até 15 MB de PDF (≈ 20 MB em base64), ver src/rotas-peticoes.js
@@ -165,6 +166,69 @@ function cors(req, res) {
   return false;
 }
 
+// ---------- miolo: as regras que valem para qualquer entrada (HTTP comum e MCP) ----------
+// cargo (src/cargos.js): confere módulo, ação e alcance ANTES das rotas e do cache; o cargo só restringe o papel
+async function conferirCargo(u, req, caminho, corpo, ctxProcessos) {
+  u.cargo = await cargoDoUsuario(u);
+  if (comCargo(u)) await comConta(u.conta_id, () => exigirCargo(req, caminho, corpo, u), ctxProcessos);
+}
+
+// Passa pelas rotas com a conta aberta, audita, invalida o cache nas escritas e recorta a resposta pelo cargo. null = rota inexistente.
+async function executarRotas(u, req, caminho, corpo, params, ctxProcessos) {
+  const ehEscrita = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  let resposta;
+  try {
+    resposta = await comConta(u.conta_id, async () => {
+      for (const rotas of ROTAS_LOGADO) {
+        const r = await rotas(req, caminho, corpo, u, params);
+        if (r) {
+          if (r[0] >= 200 && r[0] < 300) {
+            const ev = resumirParaAuditoria(caminho, req.method, r[1]);
+            if (ev) await registrarAuditoria({ usuario: u, ...ev, req });
+          }
+          return r;
+        }
+      }
+      return null;
+    }, ctxProcessos); // a RLS esconde os processos (e da secretaria, o conteúdo jurídico) que a pessoa não pode ver
+  } finally {
+    // invalida mesmo se a escrita falhar no meio (comConta não abre transação global)
+    if (ehEscrita) invalidarConta(u.conta_id);
+  }
+  // o que sai para quem tem cargo: só as conversas do alcance, só os grupos da busca que ele vê, sem R$ se não pode
+  if (resposta && comCargo(u)) resposta = await comConta(u.conta_id, () => filtrarResposta(u, caminho, req.method, resposta), ctxProcessos);
+  return resposta;
+}
+
+/**
+ * Chama uma rota da API por dentro, com as mesmas regras do HTTP (cargo, RLS, auditoria), em nome de `u`. Usada pelo MCP.
+ * Da requisição de origem só passam o endereço e o navegador: nem a credencial nem a equipe escolhida no painel.
+ * Não usa o cache de leitura. Fora de comConta: ela mesma abre a conta.
+ */
+export async function chamarRota(u, { metodo, caminho, corpo = {}, params = new URLSearchParams(), req }) {
+  const headers = {};
+  for (const nome of ['x-forwarded-for', 'user-agent']) if (req.headers[nome] !== undefined) headers[nome] = req.headers[nome];
+  const interna = { method: metodo, headers, socket: req.socket, usuarioId: u.id };
+  const ctxProcessos = contextoProcessos(u);
+  await conferirCargo(u, interna, caminho, corpo, ctxProcessos);
+  return (await executarRotas(u, interna, caminho, corpo, params, ctxProcessos)) || [404, { erro: 'Rota não encontrada.' }];
+}
+
+const ERRO_INTERNO = 'Erro interno. Tente de novo.';
+/** Erro lançado por uma rota → [status, corpo] da resposta, sem expor a mensagem do banco. */
+export function traduzirErro(e) {
+  if (e instanceof ErroHttp) return [e.status, { erro: e.message, ...e.extra }];
+  if (e.code === '23503') return [400, { erro: 'Referência inválida (cliente, processo ou usuário não existe neste escritório).' }];
+  if (e.status === 503 || e.status === 409) return [e.status, { erro: e.message }];
+  if (e.code === '23505') return [409, { erro: 'Registro repetido.' }];
+  // número fora do tamanho do banco (ex.: /api/clientes/99999999999999999999) ou texto onde o banco espera número:
+  // é pedido torto, não erro do servidor; responde como "não existe" sem expor a mensagem do Postgres
+  if (e.code === '22003') return [404, { erro: 'Não encontrado.' }];
+  if (e.code === '22P02') return [400, { erro: 'Valor inválido.' }];
+  if (e.message?.startsWith('Data de início inválida') || e.message?.startsWith('Quantidade de dias')) return [400, { erro: e.message }];
+  return [e.status || 500, { erro: ERRO_INTERNO }];
+}
+
 export async function tratar(req, res) {
   let url, caminho;
   try {
@@ -205,6 +269,8 @@ export async function tratar(req, res) {
     if (await rotaWebhookMeta(req, res, caminho, url)) return;
     // site do escritório (a landing): textos e fotos, só leitura e públicos por natureza
     if (await rotaSitePublico(req, res, caminho)) return;
+    // a IA da pessoa (Claude, Claude Code...): autenticação, limite e respostas próprios, em src/rotas-mcp.js
+    if (caminho === '/api/mcp') return await tratarMcp(req, res, { chamarRota, traduzirErro, origens: ORIGENS });
     // proteção contra envio de formulário de outro site (CSRF): escrita só com JSON
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !String(req.headers['content-type'] || '').startsWith('application/json')) {
       return enviar(res, 415, { erro: 'Envie os dados como JSON (Content-Type: application/json).' });
@@ -265,6 +331,8 @@ export async function tratar(req, res) {
     // token de API só de leitura: só GET; nenhum token troca senha
     // token do Rito Coletor: só as rotas do coletor (src/coletor.js confere o resto)
     if (u.via_token && u.escopo === 'coletor' && !caminho.startsWith('/api/coletor/agente/')) return enviar(res, 403, { erro: 'Este token só serve ao Rito Coletor.' });
+    // token do MCP: só /api/mcp (tratado antes). Aqui ele veria o que a máscara do MCP esconde
+    if (u.via_token && u.escopo.startsWith('mcp_')) return enviar(res, 403, { erro: 'Este acesso só serve ao MCP do Rito.' });
     if (u.via_token && ((u.escopo === 'leitura' && req.method !== 'GET') || caminho === '/api/eu/senha' || (caminho === '/api/eu' && req.method !== 'GET'))) {
       return enviar(res, 403, { erro: u.escopo === 'leitura' ? 'Este token é só de leitura.' : 'Troque a senha com login.' });
     }
@@ -286,9 +354,7 @@ export async function tratar(req, res) {
     // mídia do WhatsApp: até 16 MB de arquivo (≈ 22 MB em base64); o resto, o limite comum de upload
     const corpoFinal = ehUploadDoc ? await lerJson(req, MIDIA_WA.test(caminho) ? 23 * 1024 * 1024 : caminho === '/api/acervo' ? 9 * 1024 * 1024 : PETICAO_NOVA.test(caminho) || PETICAO_EDITAR.test(caminho) ? 22 * 1024 * 1024 : LIMITE_UPLOAD_JSON) : corpo;
     const ctxProcessos = contextoProcessos(u);
-    // cargo (src/cargos.js): confere módulo, ação e alcance ANTES das rotas e do cache; o cargo só restringe o papel
-    u.cargo = await cargoDoUsuario(u);
-    if (comCargo(u)) await comConta(u.conta_id, () => exigirCargo(req, caminho, corpoFinal, u), ctxProcessos);
+    await conferirCargo(u, req, caminho, corpoFinal, ctxProcessos);
     // cache em memória (#53): só rotas de leitura listadas em src/cache.js, chave por escritório, usuário, papel e visão
     const ttlCache = req.method === 'GET' && cacheLigado() ? ttlDaRota(caminho) : 0;
     const chave = ttlCache ? chaveCache(u, ctxProcessos.veTodos, caminho, url.searchParams) : null;
@@ -304,29 +370,8 @@ export async function tratar(req, res) {
       const emCache = lerCache(chave);
       if (emCache) return responderDoCache(emCache, emCache.status, 'HIT');
     }
-    const ehEscrita = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-    let resposta;
-    try {
-      resposta = await comConta(u.conta_id, async () => {
-        for (const rotas of ROTAS_LOGADO) {
-          const r = await rotas(req, caminho, corpoFinal, u, url.searchParams);
-          if (r) {
-            if (r[0] >= 200 && r[0] < 300) {
-              const ev = resumirParaAuditoria(caminho, req.method, r[1]);
-              if (ev) await registrarAuditoria({ usuario: u, ...ev, req });
-            }
-            return r;
-          }
-        }
-        return null;
-      }, ctxProcessos); // a RLS esconde os processos (e da secretaria, o conteúdo jurídico) que a pessoa não pode ver
-    } finally {
-      // invalida mesmo se a escrita falhar no meio (comConta não abre transação global)
-      if (ehEscrita) invalidarConta(u.conta_id);
-    }
+    const resposta = await executarRotas(u, req, caminho, corpoFinal, url.searchParams, ctxProcessos);
     if (!resposta) return enviar(res, 404, { erro: 'Rota não encontrada.' });
-    // o que sai para quem tem cargo: só as conversas do alcance, só os grupos da busca que ele vê, sem R$ se não pode
-    if (comCargo(u)) resposta = await comConta(u.conta_id, () => filtrarResposta(u, caminho, req.method, resposta), ctxProcessos);
     if (chave && resposta[0] === 200) {
       const reg = gravarCache(chave, { contaId: u.conta_id, status: resposta[0], corpo: resposta[1], ttlMs: ttlCache, geracaoEsperada: geracaoAntes });
       if (reg) return responderDoCache(reg, 200, 'MISS');
@@ -361,16 +406,9 @@ export async function tratar(req, res) {
     if (res.headersSent) { console.error(`${req.method} ${caminho} (depois de responder):`, e); return res.destroy(); }
     // corpo grande demais: o resto do envio não foi lido, então a conexão não pode ser reaproveitada
     if (e instanceof ErroHttp && e.status === 413 && !res.headersSent) res.setHeader('Connection', 'close');
-    if (e instanceof ErroHttp) return enviar(res, e.status, { erro: e.message, ...e.extra });
-    if (e.code === '23503') return enviar(res, 400, { erro: 'Referência inválida (cliente, processo ou usuário não existe neste escritório).' });
-    if (e.status === 503 || e.status === 409) return enviar(res, e.status, { erro: e.message });
-    if (e.code === '23505') return enviar(res, 409, { erro: 'Registro repetido.' });
-    // número fora do tamanho do banco (ex.: /api/clientes/99999999999999999999) ou texto onde o banco espera número:
-    // é pedido torto, não erro do servidor; responde como "não existe" sem expor a mensagem do Postgres
-    if (e.code === '22003' || e.code === '22P02') return enviar(res, e.code === '22003' ? 404 : 400, { erro: e.code === '22003' ? 'Não encontrado.' : 'Valor inválido.' });
-    if (e.message?.startsWith('Data de início inválida') || e.message?.startsWith('Quantidade de dias')) return enviar(res, 400, { erro: e.message });
-    console.error(`${req.method} ${caminho}:`, e);
-    if (!res.headersSent) enviar(res, e.status || 500, { erro: e.status === 503 ? e.message : 'Erro interno. Tente de novo.' });
+    const [status, corpo] = traduzirErro(e);
+    if (corpo.erro === ERRO_INTERNO) console.error(`${req.method} ${caminho}:`, e);
+    return enviar(res, status, corpo);
   }
 }
 

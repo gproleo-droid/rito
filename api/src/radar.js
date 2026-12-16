@@ -89,7 +89,9 @@ async function lembretesFaturamento(u, hoje) {
 
 // limite: itens por fonte. Com equipe escolhida o recorte é feito DEPOIS (filtrarRadarPorEquipe), então a rota pede mais
 // itens por fonte; senão os 100 primeiros do escritório podiam ser todos de outra equipe e a dela sumia do Radar.
-export async function montarRadar(u, { de = 'eu', dias = 7, tipos = TIPOS, agora = Date.now(), limite = LIMITE_POR_FONTE } = {}) {
+// hojePrimeiro (só o MCP pede): o corte de prazos e tarefas segue a urgência (urgencia.js) e, dentro dela, hoje vem
+// antes. Entre os vencidos, a última semana vem antes dos esquecidos, como no painel.
+export async function montarRadar(u, { de = 'eu', dias = 7, tipos = TIPOS, agora = Date.now(), limite = LIMITE_POR_FONTE, hojePrimeiro = false } = {}) {
   const juridico = ehJuridico(u);
   const meu = de === 'eu';
   const { limites, fuso } = await lerAjustes();
@@ -108,7 +110,7 @@ export async function montarRadar(u, { de = 'eu', dias = 7, tipos = TIPOS, agora
       FROM prazos z LEFT JOIN processos p ON p.id = z.processo_id LEFT JOIN clientes c ON c.id = z.cliente_id
       LEFT JOIN usuarios r ON r.id = z.responsavel_id
       WHERE z.situacao = 'aberto' AND z.vencimento <= $2 ${filtroResp('z.responsavel_id')}
-      ORDER BY (z.vencimento >= $3::date - 7) DESC, z.vencimento LIMIT ${limite}`, [u.id, ate, hoje]);
+      ORDER BY ${hojePrimeiro ? 'z.vencimento <= $3::date DESC, z.vencimento = $3::date DESC, ' : ''}(z.vencimento >= $3::date - 7) DESC, z.vencimento${hojePrimeiro ? ', z.id' : ''} LIMIT ${limite}`, [u.id, ate, hoje]);
     // os da última semana e os que vencem logo vêm primeiro: centenas de prazos esquecidos não escondem o de hoje
     for (const z of rs) {
       itens.push({ id: `prazo:${z.id}`, tipo: 'prazo', titulo: juridico ? z.descricao : 'Prazo', vencimento: z.vencimento,
@@ -174,12 +176,15 @@ export async function montarRadar(u, { de = 'eu', dias = 7, tipos = TIPOS, agora
 
   if (quer('tarefa')) {
     const filtro = juridico ? filtroResp('t.responsavel_id') : 'AND (t.responsavel_id = $1 OR t.responsavel_id IS NULL)';
+    // mais de N dias de atraso = crítica; menos = alta; hoje = média (já é a última, então não precisa de critério próprio)
+    const ordem = hojePrimeiro ? 't.vencimento < $2::date - $3::int DESC, t.vencimento < $2::date DESC, ' : '';
     const rs = await linhas(`SELECT t.id, t.titulo, t.vencimento, t.cliente_id, c.nome AS cliente_nome, t.processo_id, p.numero_cnj,
         t.responsavel_id, r.nome AS responsavel_nome
       FROM tarefas t LEFT JOIN clientes c ON c.id = t.cliente_id LEFT JOIN processos p ON p.id = t.processo_id
       LEFT JOIN usuarios r ON r.id = t.responsavel_id
       WHERE t.situacao = 'aberta' AND t.vencimento <= $2 ${filtro}
-      ORDER BY (t.vencimento >= $2::date - 7) DESC, t.vencimento LIMIT ${limite}`, [u.id, hoje]);
+      ORDER BY ${ordem}(t.vencimento >= $2::date - 7) DESC, t.vencimento${hojePrimeiro ? ', t.id' : ''} LIMIT ${limite}`,
+    [u.id, hoje, ...(hojePrimeiro ? [limites.tarefa_dias_critica] : [])]);
     for (const t of rs) {
       itens.push({ id: `tarefa:${t.id}`, tipo: 'tarefa', titulo: t.titulo, vencimento: t.vencimento,
         cliente: t.cliente_id ? { id: t.cliente_id, nome: t.cliente_nome } : null, processo_id: t.processo_id, numero_cnj: t.numero_cnj,
@@ -290,6 +295,7 @@ export async function montarRadar(u, { de = 'eu', dias = 7, tipos = TIPOS, agora
   if (quer('faturamento')) itens.push(...(await lembretesFaturamento(u, hoje)));
 
   const ordenados = ordenarRadar(itens, { hoje, agora, limites });
+  if (hojePrimeiro) ordenados.sort((a, b) => NIVEIS.indexOf(a.urgencia) - NIVEIS.indexOf(b.urgencia) || (b.vencimento === hoje) - (a.vencimento === hoje));
   // campos internos usados só na classificação saem da resposta
   const limpos = ordenados.map(({ primeira_data: _pd, compartilhado_em: _ce, inicio: _inicio, remarcar_em: _rem, situacao: _sit, vencimento, detectada_em, data_publicacao, ultima_entrada_em, ate: _ate, pedido_em, prazo_vencimento, nome_tipo, desde, ...resto }) => ({
     ...resto,
@@ -303,9 +309,9 @@ export async function montarRadar(u, { de = 'eu', dias = 7, tipos = TIPOS, agora
 }
 
 /** o Radar já recortado: equipe escolhida no topo e cargo (só os itens das telas que a pessoa vê; WhatsApp só no alcance) */
-export async function radarDe(u, req, { de, dias = 7, tipos = TIPOS }) {
+export async function radarDe(u, req, { de, dias = 7, tipos = TIPOS, hojePrimeiro = false }) {
   const equipe = equipeDoPedido(req);
-  const bruto = await montarRadar(u, { de, dias, tipos, limite: equipe ? 1000 : LIMITE_POR_FONTE });
+  const bruto = await montarRadar(u, { de, dias, tipos, limite: equipe ? 1000 : LIMITE_POR_FONTE, hojePrimeiro });
   return filtrarRadar(u, await filtrarRadarPorEquipe(bruto, equipe, { niveis: NIVEIS, tipos: TIPOS }), { niveis: NIVEIS, tipos: TIPOS });
 }
 
@@ -317,7 +323,7 @@ export async function rotasRadar(req, caminho, corpo, u, params) {
   const dias = inteiro(params.get('dias'), { campo: 'dias', min: 1, max: 30 }) || 7;
   const tipos = params.get('tipos') ? params.get('tipos').split(',').map((t) => t.trim()) : TIPOS;
   if (!tipos.every((t) => TIPOS.includes(t))) falha(400, `tipos inválido (use: ${TIPOS.join(', ')}).`);
-  const radar = await radarDe(u, req, { de, dias, tipos });
+  const radar = await radarDe(u, req, { de, dias, tipos, hojePrimeiro: params.get('ordem') === 'hoje' });
   if (caminho === '/api/radar/resumo') return [200, { contagem: radar.contagem, por_tipo: radar.por_tipo, total: radar.itens.length }];
   return [200, radar];
 }

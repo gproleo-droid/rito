@@ -243,6 +243,19 @@ export async function rotasAuth(req, res, caminho, corpo) {
   return null;
 }
 
+/** Cria um token pessoal (API ou MCP). O segredo aparece só aqui; o banco guarda o hash. Até 10 ativos por pessoa. */
+export async function criarTokenPessoal(u, { nome, escopo, dias, nomePadrao = 'Integração' }) {
+  const nomeFinal = texto(nome, { campo: 'o nome', max: 80 }) || nomePadrao;
+  const validade = inteiro(dias, { campo: 'dias', min: 1, max: 365 }) || 90;
+  const ativos = Number((await linha('SELECT count(*) AS n FROM tokens_api WHERE usuario_id = $1 AND revogado_em IS NULL', [u.id])).n);
+  if (ativos >= 10) falha(409, 'Limite de 10 tokens ativos. Revogue um antes.');
+  const segredo = crypto.randomBytes(32).toString('base64url');
+  const t = await linha(`INSERT INTO tokens_api (conta_id, usuario_id, nome, hash, fim, escopo, expira_em)
+    VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7)) RETURNING id, nome, escopo, expira_em`,
+  [u.conta_id, u.id, nomeFinal, sha(segredo), segredo.slice(-4), escopo, validade]);
+  return { token: `ritopat_${t.id}_${segredo}`, dados: t };
+}
+
 // ---------- rotas com login: /api/eu e /api/equipe ----------
 export async function rotasConta(req, caminho, corpo, u) {
   if (caminho === '/api/eu' && req.method === 'GET') {
@@ -325,20 +338,13 @@ export async function rotasConta(req, caminho, corpo, u) {
     if (u.via_token) falha(403, 'Gerencie os tokens com login, não com outro token.');
     if (caminho === '/api/tokens' && req.method === 'GET') {
       const lista = await linhas(`SELECT id, nome, fim, escopo, expira_em, ultimo_uso, criado_em FROM tokens_api
-        WHERE usuario_id = $1 AND revogado_em IS NULL ORDER BY id DESC`, [u.id]);
+        WHERE usuario_id = $1 AND escopo NOT IN ('mcp_leitura', 'mcp_escrita') AND revogado_em IS NULL ORDER BY id DESC`, [u.id]); // os do MCP: /api/mcp/tokens
       return [200, { tokens: lista.map((t) => ({ ...t, token: `ritopat_${t.id}_••••${t.fim}` })) }];
     }
     if (caminho === '/api/tokens' && req.method === 'POST') {
-      const nome = texto(corpo.nome, { campo: 'o nome', max: 80 }) || 'Integração';
       const escopo = opcao(corpo.escopo, ['leitura', 'escrita'], { campo: 'escopo', padrao: 'leitura' });
-      const dias = inteiro(corpo.dias, { campo: 'dias', min: 1, max: 365 }) || 90;
-      const ativos = Number((await linha('SELECT count(*) AS n FROM tokens_api WHERE usuario_id = $1 AND revogado_em IS NULL', [u.id])).n);
-      if (ativos >= 10) falha(409, 'Limite de 10 tokens ativos. Revogue um antes.');
-      const segredo = crypto.randomBytes(32).toString('base64url');
-      const t = await linha(`INSERT INTO tokens_api (conta_id, usuario_id, nome, hash, fim, escopo, expira_em)
-        VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7)) RETURNING id, nome, escopo, expira_em`,
-      [u.conta_id, u.id, nome, sha(segredo), segredo.slice(-4), escopo, dias]);
-      return [201, { token: `ritopat_${t.id}_${segredo}`, dados: t, aviso: 'Copie agora: o token não aparece de novo. Ele age com o seu papel e os seus processos.' }];
+      const novo = await criarTokenPessoal(u, { nome: corpo.nome, escopo, dias: corpo.dias });
+      return [201, { ...novo, aviso: 'Copie agora: o token não aparece de novo. Ele age com o seu papel e os seus processos.' }];
     }
     if ((r = caminho.match(/^\/api\/tokens\/(\d+)$/)) && req.method === 'DELETE') {
       const n = (await query('UPDATE tokens_api SET revogado_em = now() WHERE id = $1 AND usuario_id = $2 AND revogado_em IS NULL', [Number(r[1]), u.id])).rowCount;

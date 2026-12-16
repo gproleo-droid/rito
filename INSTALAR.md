@@ -65,7 +65,7 @@ HOST=127.0.0.1
 PORT=3000
 COOKIE_SECURE=1
 TRUST_PROXY=1
-# endereço do painel com https: o webhook da Meta e o Rito Coletor usam esse endereço
+# endereço do painel com https: o webhook da Meta, o Rito Coletor e o MCP (Claude e outras IAs) usam esse endereço
 RITO_URL_PUBLICA=https://painel.seuescritorio.com.br
 # chaves geradas com: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 RITO_CHAVE_SEGREDOS=
@@ -277,6 +277,16 @@ sua conta de responsável. Depois disso o cadastro se fecha sozinho; você cadas
   na tela do WhatsApp.
 - **IA (opcional):** cada escritório escolhe em **Configurações › WhatsApp › IA**: Ollama no próprio servidor, Claude,
   ChatGPT, Gemini ou nenhuma. Sem IA, o Rito funciona com textos-modelo.
+- **Claude e outras IAs (MCP), opcional:** o responsável liga em **Configurações › IA (MCP)**, e a página ensina cada
+  pessoa a conectar. O Claude na web, no celular e no Desktop só alcança o Rito com HTTPS e com `RITO_URL_PUBLICA`
+  preenchido. Se o Cloudflare estiver na frente e a IA não conectar, a proteção contra robôs costuma ser o motivo:
+  - **Bot Fight Mode (plano grátis):** não aceita exceção por caminho. Desligue em **Security › Settings** ou libere, em
+    **IP Access rules**, os [endereços de saída da Anthropic](https://platform.claude.com/docs/en/api/ip-addresses)
+    (só aceita faixas `/24` ou `/16`: divida as maiores em `/24`).
+  - **Super Bot Fight Mode (planos pagos):** crie uma regra em **Security rules** com a condição *URI Path* igual a
+    `/api/mcp` e a ação **Skip** para *All Super Bot Fight Mode rules*.
+
+  A porta continua fechada para quem não tem um acesso do MCP.
 - **Site do escritório:** edite em **Configurações › Site**. Para publicar no domínio principal, veja o
   [`landing/README.md`](landing/README.md).
 - **Backup:** `npm run backup` (na pasta `api`) gera um arquivo `.ritobkp` cifrado com o banco e os documentos.

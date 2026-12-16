@@ -11,6 +11,7 @@ import {
 import { documentoValido, emailValido, limparDocumento, mascaraCpfCnpj } from '../lib/documento';
 import { formatarCpfCnpj, hojeIso } from '../lib/format';
 import { podeFaturar } from '../lib/api-faturamento';
+import { useMcpLigado } from '../lib/api-mcp';
 import { CasosDoCliente } from '../components/CasosDoCliente';
 import { CampanhasMeta } from '../components/CampanhasMeta';
 import { PaginaDocumentos } from './Documentos';
@@ -299,6 +300,7 @@ function PaginaDoCliente({ id, sessao, onVoltar, onEditar, onAbrirCaso, recarreg
     } catch (e) { setErro(erroMsg(e, 'Não foi possível abrir o cliente.')); }
   }, [id, juridico, financeiro]);
   useEffect(() => { void carregar(); }, [carregar]);
+  const comIa = useMcpLigado();
 
   if (!ficha) {
     return (
@@ -344,7 +346,7 @@ function PaginaDoCliente({ id, sessao, onVoltar, onEditar, onAbrirCaso, recarreg
         <button type="button" className="sl-btn-claro" onClick={onVoltar}><ArrowLeft className="w-4 h-4" /> Clientes</button>
       </div>
       <Topo
-        linha={<><Avatar nome={c.nome} tamanho={44} /><Pilula semPonto>{c.tipo_pessoa === 'PJ' ? 'Pessoa jurídica' : 'Pessoa física'}</Pilula>{c.ativo ? <Pilula tom="ok">Ativo</Pilula> : <Pilula tom="suave">Inativo</Pilula>}</>}
+        linha={<><Avatar nome={c.nome} tamanho={44} /><Pilula semPonto>{c.tipo_pessoa === 'PJ' ? 'Pessoa jurídica' : 'Pessoa física'}</Pilula>{c.ativo ? <Pilula tom="ok">Ativo</Pilula> : <Pilula tom="suave">Inativo</Pilula>}{comIa && <Pilula semPonto>Código para a IA: cliente {c.id}</Pilula>}</>}
         titulo={c.nome}
         sub={[c.cpf_cnpj ? formatarCpfCnpj(c.cpf_cnpj) : null, c.criado_em ? `cliente desde ${dataBr(c.criado_em)}` : null].filter(Boolean).join(' · ')}
         acoes={<>
@@ -377,7 +379,7 @@ function PaginaDoCliente({ id, sessao, onVoltar, onEditar, onAbrirCaso, recarreg
                   {ficha.processos.map((p) => (
                     <button key={p.id} type="button" className="k-linha" onClick={() => abrirProcesso(p.id)}>
                       <span className="sl-mini-icone"><Briefcase className="w-[15px] h-[15px]" strokeWidth={1.7} /></span>
-                      <span className="k-linha-corpo"><b className="k-mono">{p.numero_cnj}</b><small>{(p.tribunal || '').toUpperCase()} · polo {p.polo}</small></span>
+                      <span className="k-linha-corpo"><b className="k-mono">{p.numero_cnj}</b><small>{(p.tribunal || '').toUpperCase()} · polo {p.polo}{comIa && ` · para a IA: processo ${p.id}`}</small></span>
                       {p.arquivado ? <Pilula tom="suave">Arquivado</Pilula> : <Pilula tom="ok">Ativo</Pilula>}
                       <ArrowRight className="w-4 h-4 k-suave" />
                     </button>

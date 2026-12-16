@@ -23,7 +23,7 @@ Prazos, processos, clientes, WhatsApp, agenda e financeiro num lugar só, com o 
 [![Node 24+](https://img.shields.io/badge/node-24%2B-1c2026?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![React 19](https://img.shields.io/badge/react-19-1c2026?style=flat-square&logo=react&logoColor=white)](https://react.dev)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-RLS-1c2026?style=flat-square&logo=postgresql&logoColor=white)](#dados-e-segurança)
-[![Testes](https://img.shields.io/badge/testes-307%20passando-2e7d5b?style=flat-square)](#comandos-disponíveis)
+[![Testes](https://img.shields.io/badge/testes-370%20passando-2e7d5b?style=flat-square)](#comandos-disponíveis)
 [![Open source](https://img.shields.io/badge/open%20source-0800-c62828?style=flat-square)](#bugs-e-prs)
 
 <br />
@@ -78,6 +78,12 @@ HTTPS, siga o **[INSTALAR.md](./INSTALAR.md)**.
 
 ## Atualizações
 
+- **15/12/2026 · Converse com a sua agenda pelo Claude (MCP).** O responsável liga em **Configurações › IA (MCP)** e cada
+  pessoa conecta o Claude, o Claude Code, o Codex, o Cursor ou outro cliente MCP ao próprio acesso, só para consultar ou
+  também para alterar. Nome de cliente e número de processo chegam à IA como código. Para marcar, alterar ou
+  cancelar um compromisso, o Rito exige o código da prévia e manda a IA mostrá-la; mostrar e esperar o seu sim depende da
+  IA. Confirmar presença e criar ou concluir tarefa gravam na hora. Há uma skill opcional para baixar. Vem **desligado**. Detalhes em
+  [api/README.md](./api/README.md#mcp-claude-e-outras-ias-na-agenda).
 - **11/12/2026 · Rito no ar pelo computador do escritório, sem VPS.** O `INSTALAR.md` ganhou a Opção B, com Cloudflare Tunnel: endereço próprio e HTTPS sem abrir porta no roteador. A instalação rápida também mostra as duas linhas do `.env` para o banco local. Feito por [@mongarde_](https://x.com/mongarde_).
 - **11/12/2026 · Instalação no servidor sobe de primeira e aviso claro no WhatsApp não oficial.** O `INSTALAR.md` agora cria o usuário do banco com `BYPASSRLS` (sem ele a API recusava as migrações na primeira subida), protege o `.env`, liga o modo produção com `RITO_URL_PUBLICA` e põe cabeçalhos de segurança no Caddy. No painel, os provedores de WhatsApp não oficiais avisam que o número pode ser bloqueado, recomendam a API oficial da Meta e deixam claro que o Rito não se responsabiliza pelo uso indevido do WhatsApp. Feito por [@mongarde_](https://x.com/mongarde_), a partir do relato de [marceloceccon](https://github.com/marceloceccon).
 - **10/12/2026 · Melhorias de leitura, celular e site do escritório.** Corrige contraste da bolha de resposta do WhatsApp no modo noturno, sobreposição do cartão de audiências do Radar no celular, acessibilidade do modal da Agenda e preservação de `?conta=` na política de privacidade da landing. Feito por [@lucashfelix47](https://x.com/lucashfelix47).
@@ -119,6 +125,8 @@ sempre.
 - **WhatsApp:** caixa de atendimento por setores, vários números, fila, notas internas, respostas rápidas e o Assistente
   Virtual (opcional).
 - **Agenda:** semana em grade de horas, audiências, perícias e lembretes ao cliente.
+- **Claude e outras IAs (MCP):** pergunte à sua IA o que há na agenda, nas tarefas e nos prazos, ou peça para remarcar.
+  Clientes e processos vão trocados por códigos. Vem desligado.
 - **Financeiro:** contratos e recebimentos, horas, despesas, faturas e relatórios.
 - **Equipe:** cargos com permissão por módulo, chat da equipe e notificações.
 - **Site do escritório:** landing pronta dentro das regras da OAB (Provimento 205/2021), editada pelo painel.
@@ -208,7 +216,8 @@ Na pasta **`api/`**:
 | --- | --- |
 | `npm start` | Sobe a API (e roda as migrações pendentes). |
 | `npm run banco-local` | Banco de desenvolvimento em arquivo, sem instalar PostgreSQL. |
-| `npm test` | Roda os 310 testes, inclusive a bateria de ataque. |
+| `npm test` | Roda os 371 testes, inclusive a bateria de ataque. |
+| `node scripts/avaliar-mcp.js` | Avalia o MCP com o Claude de verdade (gasta uso da sua conta). |
 | `npm run seed` | Preenche um escritório de exemplo. |
 | `npm run backup` / `npm run restaurar` | Backup cifrado do banco e dos documentos, e a volta dele. |
 | `npm run legislacao` | Baixa a base de legislação usada pelas peças. |
@@ -248,13 +257,14 @@ marca/            Símbolo, mascote e cores
 
 ### Segurança testada
 
-A cada PR, o GitHub roda os **314 testes** e o build do painel. Entre eles:
+A cada PR, o GitHub roda os **371 testes** e o build do painel. Entre eles:
 
 | Teste | O que confere |
 | --- | --- |
 | [`ataque.test.js`](api/testes/ataque.test.js) | Bateria de ataque: um escritório tentando ler ou mexer nos dados de outro (IDOR), sessão forjada, CSRF, injeção de SQL, escalada de privilégio e corpo malicioso. |
 | [`seguranca.test.js`](api/testes/seguranca.test.js) | Cabeçalhos de segurança, limite de escrita por IP e por usuário, e cadastro travado por código. |
 | [`sigilo.test.js`](api/testes/sigilo.test.js) | Antes de ir para a IA, documentos, contatos e contas viram marcadores. |
+| [`mcp.test.js`](api/testes/mcp.test.js) | Acesso da IA: switch, escopos, isolamento entre escritórios, máscara em toda resposta e prévia antes de marcar, alterar ou cancelar compromisso. |
 | [`segredos.test.js`](api/testes/segredos.test.js) | Chaves de API cifradas por escritório (copiada para outro escritório, não abre) e troca da chave mestra. |
 | [`backup.test.js`](api/testes/backup.test.js) | Backup e restauração de ponta a ponta. |
 
